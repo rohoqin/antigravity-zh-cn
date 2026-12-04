@@ -250,6 +250,14 @@ test('injected preload runs inside sandboxed vm context without fs/ipcRenderer a
       engine.translate('Configure allowed and denied URLs for the browser subagent. It runs in the built-in browser, so no separate browser install is needed.'),
       '配置浏览器子智能体允许和禁止访问的网址。它在内置浏览器中运行，无需单独安装浏览器。'
     );
+
+    // Home greeting variants (named & unnamed)
+    assert.equal(engine.translate('Hey Shuo, what should we build today?'), '你好 Shuo，今天想一起做点什么？');
+    assert.equal(engine.translate('Hey there, what should we build today?'), '你好，今天想一起做点什么？');
+    assert.equal(engine.translate('Welcome back, Shuo. Where should we pick up?'), '欢迎回来，Shuo。我们从哪里继续？');
+    assert.equal(engine.translate('Welcome back. Where should we pick up?'), '欢迎回来，我们从哪里继续？');
+    assert.equal(engine.translate("Good to see you, Shuo. What's next?"), '很高兴见到你，Shuo。接下来想做什么？');
+    assert.equal(engine.translate("Good to see you. What's next?"), '很高兴见到你，接下来想做什么？');
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

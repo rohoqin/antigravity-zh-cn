@@ -3846,7 +3846,10 @@
     "Allowed URLs": "允许的网址",
     "Denied URLs": "禁止的网址",
     "URL Allowlist": "网址白名单",
-    "URL Denylist": "网址黑名单"
+    "URL Denylist": "网址黑名单",
+    "Hey there, what should we build today?": "你好，今天想一起做点什么？",
+    "Welcome back. Where should we pick up?": "欢迎回来，我们从哪里继续？",
+    "Good to see you. What's next?": "很高兴见到你，接下来想做什么？"
   },
   "patterns": [
     {
@@ -5224,6 +5227,18 @@
     {
       "regex": "^Allow reading (.+)$",
       "replacement": "允许读取 $1"
+    },
+    {
+      "regex": "^Hey (.+?), what should we build today\\?$",
+      "replacement": "你好 $1，今天想一起做点什么？"
+    },
+    {
+      "regex": "^Welcome back, (.+?)\\. Where should we pick up\\?$",
+      "replacement": "欢迎回来，$1。我们从哪里继续？"
+    },
+    {
+      "regex": "^Good to see you, (.+?)\\. What's next\\?$",
+      "replacement": "很高兴见到你，$1。接下来想做什么？"
     }
   ]
 }
