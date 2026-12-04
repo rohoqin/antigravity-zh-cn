@@ -245,9 +245,103 @@
     return false;
   }
 
+  function isPowerToolsI18nActive() {
+    var g = typeof globalThis !== 'undefined' ? globalThis : null;
+    try {
+      var loc = (root && root.__agyLocalization) || (g && g.__agyLocalization);
+      if (loc && typeof loc === 'object' && typeof loc.language === 'string' && loc.language) {
+        return loc.language !== 'en';
+      }
+      var initCfg = (root && root.__agyInitialSettings) || (g && g.__agyInitialSettings);
+      if (initCfg && typeof initCfg === 'object') {
+        if (initCfg.enabled === false) return false;
+        if (typeof initCfg.language === 'string' && initCfg.language) {
+          return initCfg.language !== 'en';
+        }
+      }
+      var hasPtRuntime = Boolean(
+        loc ||
+        initCfg ||
+        (root && (root.__agyI18n || root.__agyLocalePack)) ||
+        (g && (g.__agyI18n || g.__agyLocalePack))
+      );
+      if (hasPtRuntime) {
+        var storage = (root && root.localStorage) || (typeof localStorage !== 'undefined' ? localStorage : null);
+        if (storage && typeof storage.getItem === 'function') {
+          var saved = storage.getItem('agy-powertools-language');
+          if (saved && saved !== 'en') return true;
+        }
+      }
+    } catch (e) {}
+    return false;
+  }
+
+  function isPowerToolsRoute() {
+    try {
+      var locObj = (root && root.location) || (typeof location !== 'undefined' ? location : null);
+      var pathname = locObj && typeof locObj.pathname === 'string' ? locObj.pathname : '';
+      return pathname === '/powertools' || pathname.indexOf('/powertools/') === 0;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function hasAgyOriginalAttr(el) {
+    if (!el || el.nodeType !== 1) return false;
+    if (el.hasAttribute) {
+      if (el.hasAttribute('data-agy-original-aria-label') ||
+          el.hasAttribute('data-agy-original-placeholder') ||
+          el.hasAttribute('data-agy-original-title')) {
+        return true;
+      }
+    }
+    var attrs = el.attributes;
+    if (attrs && typeof attrs.length === 'number') {
+      for (var i = 0; i < attrs.length; i++) {
+        var attrName = attrs[i] && attrs[i].name;
+        if (attrName && attrName.indexOf('data-agy-original-') === 0) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  function isPowerToolsElement(el) {
+    if (!el || el.nodeType !== 1) return false;
+    if (typeof el.id === 'string' && el.id.indexOf('agy-powertools-') === 0) return true;
+    if (el.hasAttribute && el.hasAttribute('data-agy-powertools')) return true;
+    var testId = el.getAttribute ? el.getAttribute('data-testid') : null;
+    if (testId && testId.indexOf('agy-') === 0) return true;
+    if (hasAgyOriginalAttr(el)) return true;
+
+    if (el.closest) {
+      try {
+        if (el.closest('[id^="agy-powertools-"], [data-agy-powertools]')) return true;
+      } catch (e) {}
+    }
+
+    if (isPowerToolsRoute() && el !== (doc && doc.documentElement) && el !== (doc && doc.body) && el.id !== 'root') {
+      if (el.closest) {
+        try {
+          if (el.closest('main, [role="main"], [data-powertools-panel], .powertools-panel')) return true;
+          if (!el.closest('[role="navigation"], aside') &&
+              el.matches && el.matches('[data-powertools-panel], .powertools-panel')) {
+            return true;
+          }
+        } catch (e) {}
+      }
+      var role = el.getAttribute ? el.getAttribute('role') : '';
+      if (el.tagName === 'MAIN' || role === 'main') return true;
+    }
+
+    return false;
+  }
+
   function shouldIgnoreElement(el) {
     if (!el || el.nodeType !== 1) return false;
     if (el.id === 'context-meter-root') return true;
+    if (isPowerToolsElement(el)) return true;
     if (IGNORED_TAGS[el.tagName]) return true;
     if (el.isContentEditable) return true;
     if (el.closest && el.closest('#context-meter-root')) return true;
@@ -265,6 +359,7 @@
     // 向上检查最近 3 层祖先，防止子文本/图标元素在受保护区域（如 trigger/item 内部）
     var ancestor = el.parentElement;
     for (var depth = 0; ancestor && depth < 3; depth++) {
+      if (isPowerToolsElement(ancestor)) return true;
       if (IGNORED_TAGS[ancestor.tagName]) return true;
       if (isModelSelectorBoundary(ancestor)) return true;
       var ancestorClass = typeof ancestor.className === 'string' ? ancestor.className : '';
@@ -605,6 +700,8 @@
 
   var observer = null;
   var observing = false;
+  var yieldedToPowerTools = false;
+  var powerToolsYieldLogged = false;
 
   function disconnectObserver() {
     if (observer && observing) {
@@ -614,6 +711,7 @@
   }
 
   function reconnectObserver() {
+    if (yieldedToPowerTools || isPowerToolsI18nActive()) return;
     if (observer && !observing && doc && doc.documentElement) {
       observer.observe(doc.documentElement, {
         childList: true,
@@ -625,11 +723,39 @@
     }
   }
 
+  function syncPowerToolsYieldState(triggerScanOnResume) {
+    var active = isPowerToolsI18nActive();
+    if (active) {
+      if (!yieldedToPowerTools) {
+        yieldedToPowerTools = true;
+        disconnectObserver();
+        pendingNodes.length = 0;
+        if (pendingNodeSet) pendingNodeSet.clear();
+        if (!powerToolsYieldLogged) {
+          powerToolsYieldLogged = true;
+          if (typeof console !== 'undefined' && console.info) {
+            console.info('[Antigravity-ZH-CN] 检测到 agy-powertools 已接管界面汉化，DOM 翻译自动让位（原生菜单栏汉化保持生效）');
+          }
+        }
+      }
+      return true;
+    }
+    if (yieldedToPowerTools) {
+      yieldedToPowerTools = false;
+      reconnectObserver();
+      if (triggerScanOnResume !== false) {
+        safeFullScan();
+      }
+    }
+    return false;
+  }
+
   /**
    * 安全地翻译一组节点
    * 在翻译期间暂停 Observer，完成后重新连接
    */
   function safeTranslateNodes(nodes) {
+    if (syncPowerToolsYieldState(false)) return;
     disconnectObserver();
     try {
       for (var i = 0; i < nodes.length; i++) {
@@ -650,6 +776,7 @@
    * 安全地执行全量扫描
    */
   function safeFullScan() {
+    if (syncPowerToolsYieldState(false)) return;
     if (!doc || !doc.documentElement) return;
     currentScanId++;
     disconnectObserver();
@@ -681,6 +808,7 @@
 
   function flushPendingNodes() {
     rafScheduled = false;
+    if (syncPowerToolsYieldState(false)) return;
     if (pendingNodes.length === 0) return;
     var getNow = (typeof performance !== 'undefined' && typeof performance.now === 'function')
       ? function () { return performance.now(); }
@@ -714,12 +842,13 @@
       reconnectObserver();
     }
     // 如果还有剩余，安排下一帧分片处理，避免单帧超 16ms 引起掉帧
-    if (pendingNodes.length > 0) {
+    if (pendingNodes.length > 0 && !yieldedToPowerTools) {
       scheduleFlush();
     }
   }
 
   function scheduleFlush() {
+    if (yieldedToPowerTools) return;
     if (!rafScheduled) {
       rafScheduled = true;
       if (root.requestAnimationFrame) {
@@ -733,12 +862,10 @@
   function startObserver() {
     if (!doc || !doc.documentElement) return;
 
-    // 首次全量扫描
-    safeFullScan();
-
     var MutationObserverClass = root.MutationObserver || (typeof MutationObserver !== 'undefined' ? MutationObserver : null);
     if (MutationObserverClass) {
       observer = new MutationObserverClass(function (mutations) {
+        if (syncPowerToolsYieldState(false)) return;
         for (var i = 0; i < mutations.length; i++) {
           var mutation = mutations[i];
           if (mutation.type === 'childList') {
@@ -758,13 +885,18 @@
           scheduleFlush();
         }
       });
+    }
 
+    // 首次全量扫描与激活（若已被 PowerTools 接管则自动让位）
+    if (!syncPowerToolsYieldState(false)) {
+      safeFullScan();
       reconnectObserver();
     }
 
     // 低频保底扫描：彻底阻断 50~60Hz 无限自旋死循环，改为每 15 秒配合 requestIdleCallback 执行一次低频保底扫描
     var idleScanScheduled = false;
     function scheduleIdleScan() {
+      if (syncPowerToolsYieldState(true)) return;
       if (!i18nEnabled && getBrandTitleMode() === 'english') return;
       if (idleScanScheduled) return;
       if (root.requestIdleCallback) {
@@ -851,6 +983,7 @@
       var hoverScanTimer = null;
 
       function scanFloatingContainers() {
+        if (syncPowerToolsYieldState(false)) return;
         if (!doc || !doc.body) return;
         disconnectObserver();
         try {
@@ -873,6 +1006,7 @@
       }
 
       var onHoverAction = function (e) {
+        if (syncPowerToolsYieldState(false)) return;
         // 120ms 节流阀：阻断高频事件风暴，杜绝掉帧卡顿
         var now = Date.now ? Date.now() : (+new Date());
         if (now - lastHoverTime < 120) return;
@@ -914,6 +1048,9 @@
     root.__AGY_IS_FLOATING__ = isFloatingElement;
     root.__AGY_FORMAT_BRAND_TITLE__ = formatBrandDocumentTitle;
     root.__AGY_APPLY_BRAND_TEXT__ = applyBrandTitleToText;
+    root.__AGY_IS_POWERTOOLS_ACTIVE__ = isPowerToolsI18nActive;
+    root.__AGY_SYNC_POWERTOOLS__ = syncPowerToolsYieldState;
+    root.__AGY_SHOULD_IGNORE_EL__ = shouldIgnoreElement;
   }
 })(typeof window !== 'undefined' ? window : (typeof globalThis !== 'undefined' ? globalThis : this));
 

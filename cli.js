@@ -3,7 +3,7 @@
 process.noAsar = true;
 
 const path = require('path');
-const { findAsarPath, getStateDir, validateNodeVersion } = require('./lib/paths');
+const { findAsarPath, getStateDir, validateNodeVersion, detectPowerToolsPlugin } = require('./lib/paths');
 const {
   PLUGIN_NAME,
   PLUGIN_VERSION,
@@ -23,6 +23,8 @@ function parseArgs(argv) {
   const flags = {
     path: null,
     brand: 'english',
+    menuOnly: false,
+    noResign: false,
     json: false
   };
 
@@ -32,6 +34,10 @@ function parseArgs(argv) {
       flags.path = args[++i];
     } else if (token === '--brand' && args[i + 1]) {
       flags.brand = args[++i];
+    } else if (token === '--menu-only') {
+      flags.menuOnly = true;
+    } else if (token === '--no-resign') {
+      flags.noResign = true;
     } else if (token === '--json') {
       flags.json = true;
     } else if (token === '-h' || token === '--help') {
@@ -52,16 +58,18 @@ ${PLUGIN_NAME} (antigravity-zh-cn) v${PLUGIN_VERSION}
 
 用法:
   node cli.js check [--path <app.asar>]             环境与安装路径预检
-  node cli.js install [--path <app.asar>] [--brand english|translated|hidden]
-                                                    一键安装简体中文汉化（自动备份原文件）
+  node cli.js install [--path <app.asar>] [--brand english|translated|hidden] [--menu-only] [--no-resign]
+                                                    一键安装简体中文汉化（自动备份原文件并同步 macOS 完整性/签名）
   node cli.js status [--path <app.asar>] [--json]   查看当前汉化与备份状态
-  node cli.js restore [--path <app.asar>]           一键无损还原为官方英文原版
+  node cli.js restore [--path <app.asar>] [--no-resign]
+                                                    一键无损还原为官方英文原版
   node cli.js auto-watch <on|off|status> [--path <app.asar>]
                                                     开启/关闭/查看官方更新后自动补装（macOS / Windows）
 
 示例:
   node cli.js install
   node cli.js install --brand translated
+  node cli.js install --menu-only
   node cli.js auto-watch on
   node cli.js restore
 `.trim());
@@ -79,11 +87,17 @@ async function main() {
     return;
   }
 
-  const opts = { asarPath: flags.path, brandTitle: flags.brand };
+  const opts = {
+    asarPath: flags.path,
+    brandTitle: flags.brand,
+    mode: flags.menuOnly ? 'menu-only' : 'full',
+    noResign: flags.noResign
+  };
 
   if (cmd === 'check') {
     const nodeCheck = validateNodeVersion();
     const stateDir = getStateDir({ ensure: false });
+    const powertools = detectPowerToolsPlugin();
     let asarPath = null;
     let status = null;
     try {
@@ -91,7 +105,7 @@ async function main() {
       status = getStatus(opts);
     } catch (e) {
       if (flags.json) {
-        console.log(JSON.stringify({ ok: false, node: nodeCheck, stateDir, error: e.message }, null, 2));
+        console.log(JSON.stringify({ ok: false, node: nodeCheck, stateDir, powertools, error: e.message }, null, 2));
       } else {
         console.error(`❌ 环境预检未通过: ${e.message}`);
       }
@@ -99,14 +113,17 @@ async function main() {
       return;
     }
     if (flags.json) {
-      console.log(JSON.stringify({ ok: nodeCheck.ok, node: nodeCheck, stateDir, status }, null, 2));
+      console.log(JSON.stringify({ ok: nodeCheck.ok, node: nodeCheck, stateDir, powertools, status }, null, 2));
       return;
     }
     console.log(`🔍 [${PLUGIN_NAME} v${PLUGIN_VERSION}] 环境预检:`);
     console.log(`  - Node.js 版本: v${nodeCheck.version} ${nodeCheck.ok ? '✅' : `⚠️ 建议 >= ${nodeCheck.minRequired}`}`);
     console.log(`  - Antigravity 路径: ${asarPath} (v${status.antigravityVersion})`);
     console.log(`  - 备份与状态目录: ${stateDir}`);
-    console.log(`  - 当前汉化状态: ${status.patched ? '已安装本插件' : (status.patchedByLegacy ? '检测到其他汉化补丁（安装时会自动无缝替换）' : '官方原版（未汉化）')}`);
+    console.log(`  - 当前汉化状态: ${status.isInstalled ? `已安装本插件 (${status.installMode})` : (status.patchedByLegacy ? '检测到其他汉化补丁（安装时会自动无缝替换）' : '官方原版（未汉化）')}`);
+    if (powertools.installed) {
+      console.log(`  - 扩展兼容: 已检测到 agy-powertools${powertools.version ? ` v${powertools.version}` : ''}，支持兼容共存（DOM 翻译自动避让，原生菜单栏汉化互补），也可选 --menu-only 模式`);
+    }
     console.log('✅ 环境预检通过！');
     return;
   }
@@ -114,8 +131,9 @@ async function main() {
   if (cmd === 'status') {
     const status = getStatus(opts);
     const watch = getAutoWatchStatus();
+    const powertools = detectPowerToolsPlugin();
     if (flags.json) {
-      console.log(JSON.stringify({ ...status, autoWatch: watch }, null, 2));
+      console.log(JSON.stringify({ ...status, autoWatch: watch, powertools }, null, 2));
       return;
     }
     console.log(`📦 [${PLUGIN_NAME} v${PLUGIN_VERSION}] 当前状态:`);
@@ -124,11 +142,15 @@ async function main() {
     } else {
       console.log(`  - 客户端路径: ${status.asarPath}`);
       console.log(`  - 客户端版本: v${status.antigravityVersion}`);
+      console.log(`  - 安装模式: ${status.installMode === 'menu-only' ? '仅原生菜单 (--menu-only)' : '完整汉化 (full)'}`);
       console.log(`  - 主界面汉化 (preload.js): ${status.patched ? '✅ 已汉化' : '⚪ 未汉化'}`);
       console.log(`  - 原生菜单/托盘汉化 (main.js): ${status.patchedMainMenu ? '✅ 已汉化' : '⚪ 未汉化'}`);
       if (status.manifest && status.manifest.backupPath) {
         console.log(`  - 原版备份文件: ${status.manifest.backupPath}`);
       }
+    }
+    if (powertools.installed) {
+      console.log(`  - PowerTools 共存: ✅ 已检测到 agy-powertools，支持兼容共存（DOM 翻译自动避让，原生菜单栏汉化互补），也可选 --menu-only 模式`);
     }
     console.log(`  - 更新自动补装: ${watch.configured ? '✅ 已开启' : '⚪ 未开启'}`);
     return;
@@ -136,17 +158,29 @@ async function main() {
 
   if (cmd === 'install') {
     if (!flags.json) {
-      console.log(`🚀 [${PLUGIN_NAME} v${PLUGIN_VERSION}] 正在安装简体中文汉化...`);
+      console.log(`🚀 [${PLUGIN_NAME} v${PLUGIN_VERSION}] 正在安装${flags.menuOnly ? '原生菜单汉化 (--menu-only)' : '简体中文汉化'}...`);
     }
     const res = await install(opts);
     if (flags.json) {
       console.log(JSON.stringify(res, null, 2));
       return;
     }
-    console.log(`✅ 简体中文汉化安装完成！(Antigravity v${res.antigravityVersion})`);
+    console.log(`✅ 简体中文汉化安装完成！(Antigravity v${res.antigravityVersion}, mode=${res.installMode})`);
     console.log(`  - 目标文件: ${res.asarPath}`);
-    console.log(`  - 改动范围: dist/preload.js${res.patchedMainMenu ? ' + dist/main.js (原生菜单/托盘)' : ''}（已核对 ${res.verifiedUntouchedFiles} 个官方原文件 100% 一致）`);
+    const scopeDesc = res.installMode === 'menu-only'
+      ? 'dist/main.js (仅原生菜单/托盘)'
+      : `dist/preload.js${res.patchedMainMenu ? ' + dist/main.js (原生菜单/托盘)' : ''}`;
+    console.log(`  - 改动范围: ${scopeDesc}（已核对 ${res.verifiedUntouchedFiles} 个官方原文件 100% 一致）`);
     console.log(`  - 原版备份: ${res.backupPath}`);
+    if (res.macosBundle && res.macosBundle.applicable) {
+      console.log(`  - macOS 完整性同步: ${res.macosBundle.infoPlistUpdated ? 'Info.plist 哈希已同步' : '无 ElectronAsarIntegrity 项'}`);
+      if (res.macosBundle.resigned) {
+        console.log(`  - macOS 签名校验: 已完成本地保权 ad-hoc 重签 (${res.macosBundle.preservedEntitlements ? '已保留原 Entitlements' : '基础签名'}, codesign --verify --strict 通过)`);
+        console.log('  - 注意事项: 本地重签会替换 Google 官方签名，后续 Squirrel.Mac 自动更新若因签名校验失败无法静默升级，请下载新版 dmg 覆盖重装；首次启动时麦克风/自动化权限可能需重新授权一次。');
+      } else {
+        console.log('  - macOS 签名校验: ⚠️ 已按 --no-resign 跳过重签');
+      }
+    }
     if (res.hadLegacyChineseBefore) {
       console.log('  - 兼容处理: 已自动清洗旧汉化标记，避免重复翻译冲突');
     }
